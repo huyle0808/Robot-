@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-title" content="Robot">
+<title>Robot của Huyle</title>
+<style>
+:root{--bg:#dfe9ee;--face:#102a43;--eye:#6ff2d2;--ink:#102a43;--card:#fff;--btn:#d6336c}
+@media (prefers-color-scheme:dark){:root{--bg:#07121d;--ink:#e6f1f5;--card:#14283b}}
+*{box-sizing:border-box;margin:0}
+html,body{height:100%}
+body{display:flex;flex-direction:column;background:var(--bg);color:var(--ink);font:16px -apple-system,sans-serif;padding:max(10px,env(safe-area-inset-top)) 12px max(10px,env(safe-area-inset-bottom))}
+#face{background:var(--face);border-radius:36px;height:36%;display:flex;flex-direction:column;align-items:center;justify-content:center}
+#eyes{display:flex}
+.eye{width:56px;height:70px;margin:0 24px;border-radius:28px;background:var(--eye);animation:blink 5s infinite}
+#mouth{width:90px;height:8px;margin-top:22px;border-radius:30px;background:var(--eye)}
+.listen .eye{height:84px}
+.think .eye{height:20px}
+.talk #mouth{animation:talk .3s infinite alternate}
+@keyframes blink{96%{transform:scaleY(1)}98%{transform:scaleY(.1)}}
+@keyframes talk{to{height:34px;width:60px}}
+#log{flex:1;overflow-y:auto;padding:10px 0;-webkit-overflow-scrolling:touch}
+#log p{background:var(--card);padding:9px 12px;border-radius:14px;margin-bottom:8px;white-space:pre-wrap}
+#log p.me{margin-left:40px;text-align:right}
+.row{display:flex}
+input,button{font:inherit;border:0;border-radius:14px;padding:12px}
+input{flex:1;min-width:0;background:var(--card);color:var(--ink)}
+button{background:var(--face);color:#fff;margin-left:6px}
+#mic{background:var(--btn);margin:8px 0 0;font-size:19px}
+</style>
+</head>
+<body>
+<div id="face"><div id="eyes"><div class="eye"></div><div class="eye"></div></div><div id="mouth"></div></div>
+<div id="log"></div>
+<div class="row"><input id="text" placeholder="Gõ câu hỏi..."><button id="send">Gửi</button><button id="key">Khóa</button></div>
+<button id="mic">Bấm để nói tiếng Việt</button>
+<button id="micEn" style="margin:6px 0 0">Luyện nói tiếng Anh</button>
+<script>
+var MODEL = 'gemini-3.5-flash-lite';
+var SYSTEM = 'Bạn là robot bạn đồng hành thân thiện, nói tiếng Việt, xưng "mình". Trả lời ngắn (tối đa 4 câu), không dùng markdown hay emoji. Khi dạy tiếng Anh: mỗi câu tiếng Anh nằm trên một dòng riêng bắt đầu bằng "EN:", giải thích bằng tiếng Việt, sửa lỗi nhẹ nhàng và hỏi lại một câu để luyện.';
+var $ = function (id) { return document.getElementById(id); };
+var chat = [], busy = false;
+
+function add(text, me) {
+  var p = document.createElement('p');
+  p.textContent = text;
+  if (me) p.className = 'me';
+  $('log').appendChild(p);
+  $('log').scrollTop = 1e9;
+}
+function mood(m) { $('face').className = m || ''; }
+function getKey() { try { return localStorage.getItem('gkey') || ''; } catch (e) { return ''; } }
+function setKey() {
+  var k = prompt('Dán khóa Gemini API của bạn:');
+  if (k) try { localStorage.setItem('gkey', k.trim()); add('Đã lưu khóa.'); } catch (e) { add('Không lưu được. Hãy tắt chế độ riêng tư.'); }
+}
+// iOS chỉ cho phát tiếng sau khi người dùng chạm vào màn hình
+function unlock() { if (!window.speechSynthesis) return; speechSynthesis.cancel(); speechSynthesis.speak(new SpeechSynthesisUtterance(' ')); }
+
+function speak(answer) {
+  if (!window.speechSynthesis) { mood(); add('Ở đây máy không phát được tiếng. Hãy mở bằng Chrome.'); return; }
+  var lines = answer.split('\n').filter(function (l) { return l.trim(); });
+  lines.forEach(function (line, i) {
+    var en = /^\s*EN:/i.test(line);
+    var u = new SpeechSynthesisUtterance(line.replace(/^\s*EN:/i, ''));
+    u.lang = en ? 'en-US' : 'vi-VN';
+    u.rate = en ? 0.85 : 1;
+    u.onstart = function () { mood('talk'); };
+    if (i === lines.length - 1) u.onend = function () { mood(); };
+    speechSynthesis.speak(u);
+  });
+}
+
+function ask(q) {
+  q = q.trim();
+  if (!q || busy) return;
+  if (!getKey()) { add('Bấm nút Khóa để nhập khóa API trước.'); return; }
+  busy = true; add(q, true); mood('think');
+  var msg = { role: 'user', parts: [{ text: q }] };
+  fetch('https://generativelanguage.googleapis.com/v1beta/models/' + MODEL + ':generateContent', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'x-goog-api-key': getKey() },
+    body: JSON.stringify({ system_instruction: { parts: [{ text: SYSTEM }] }, contents: chat.concat(msg) })
+  }).then(function (r) { return r.json(); }).then(function (d) {
+    if (d.error) throw new Error(d.error.message);
+    var a = d.candidates[0].content.parts.map(function (p) { return p.text || ''; }).join('');
+    chat = chat.concat(msg, { role: 'model', parts: [{ text: a }] }).slice(-12);
+    add(a); mood(); speak(a);
+  }).catch(function (e) { mood(); add('Lỗi: ' + e.message); })
+    .then(function () { busy = false; });
+}
+
+function listen(lang) {
+  unlock();
+  var SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SR) { add('Máy không nghe được ở chế độ này. Hãy mở bằng Safari, hoặc gõ chữ.'); return; }
+  var r = new SR();
+  r.lang = lang;
+  r.onresult = function (e) { ask(e.results[0][0].transcript); };
+  r.onerror = function (e) { add('Chưa nghe được (' + e.error + '). Bật Siri và cho phép micrô.'); };
+  r.onend = function () { if (!busy) mood(); };
+  mood('listen'); r.start();
+}
+
+function sendText() { unlock(); ask($('text').value); $('text').value = ''; $('text').blur(); }
+$('send').onclick = sendText;
+$('text').onkeydown = function (e) { if (e.key === 'Enter') sendText(); };
+$('key').onclick = setKey;
+$('mic').onclick = function () { listen('vi-VN'); };
+$('micEn').onclick = function () { listen('en-US'); };
+add('Chào bạn! Mình là robot của bạn.');
+</script>
+</body>
+</html>
