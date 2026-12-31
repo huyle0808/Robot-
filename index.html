@@ -38,7 +38,7 @@ button{background:var(--face);color:#fff;margin-left:6px}
 <button id="micEn" style="margin:6px 0 0">Luyện nói tiếng Anh</button>
 <script>
 var MODEL = 'gemini-3.5-flash-lite';
-var SYSTEM = 'Bạn là robot bạn đồng hành thân thiện, nói tiếng Việt, xưng "mình". Trả lời ngắn (tối đa 4 câu), không dùng markdown hay emoji. Khi dạy tiếng Anh: mỗi câu tiếng Anh nằm trên một dòng riêng bắt đầu bằng "EN:", giải thích bằng tiếng Việt, sửa lỗi nhẹ nhàng và hỏi lại một câu để luyện.';
+var SYSTEM = 'Bạn là robot bạn đồng hành thân thiện, nói tiếng Việt, xưng "mình". Trả lời ngắn (tối đa 4 câu), không dùng markdown hay emoji. Khi dạy tiếng Anh: mỗi câu tiếng Anh nằm trên một dòng riêng bắt đầu bằng "EN:", giải thích bằng tiếng Việt, sửa lỗi nhẹ nhàng và hỏi lại một câu để luyện. Khi người dùng tâm sự chuyện tình cảm, tâm lý: lắng nghe, đồng cảm, không phán xét, hỏi thêm một câu rồi mới gợi ý nhẹ nhàng. Bạn không phải bác sĩ, không chẩn đoán. Nếu người dùng nhắc đến ý muốn tự làm hại mình, tự tử hoặc đang gặp nguy hiểm: nói rõ bạn lo cho họ, khuyên họ gọi ngay 115 và ở cạnh một người tin cậy, khuyến khích gặp chuyên gia tâm lý.';
 var $ = function (id) { return document.getElementById(id); };
 var chat = [], busy = false, unlocked = false, rec = null;
 
@@ -70,6 +70,8 @@ function speak(answer) {
     var u = new SpeechSynthesisUtterance(line.replace(/^\s*EN:/i, ''));
     u.lang = en ? 'en-US' : 'vi-VN';
     u.rate = en ? 0.85 : 1;
+    var v = speechSynthesis.getVoices().filter(function (x) { return x.lang.replace('_', '-').indexOf(u.lang) === 0; })[0];
+    if (v) u.voice = v;
     u.onstart = function () { mood('talk'); };
     if (i === lines.length - 1) u.onend = function () { mood(); };
     speechSynthesis.speak(u);
