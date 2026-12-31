@@ -40,7 +40,7 @@ button{background:var(--face);color:#fff;margin-left:6px}
 var MODEL = 'gemini-3.5-flash-lite';
 var SYSTEM = 'Bạn là robot bạn đồng hành thân thiện, nói tiếng Việt, xưng "mình". Trả lời ngắn (tối đa 4 câu), không dùng markdown hay emoji. Khi dạy tiếng Anh: mỗi câu tiếng Anh nằm trên một dòng riêng bắt đầu bằng "EN:", giải thích bằng tiếng Việt, sửa lỗi nhẹ nhàng và hỏi lại một câu để luyện. Khi người dùng tâm sự chuyện tình cảm, tâm lý: lắng nghe, đồng cảm, không phán xét, hỏi thêm một câu rồi mới gợi ý nhẹ nhàng. Bạn không phải bác sĩ, không chẩn đoán. Nếu người dùng nhắc đến ý muốn tự làm hại mình, tự tử hoặc đang gặp nguy hiểm: nói rõ bạn lo cho họ, khuyên họ gọi ngay 115 và ở cạnh một người tin cậy, khuyến khích gặp chuyên gia tâm lý.';
 var $ = function (id) { return document.getElementById(id); };
-var chat = [], busy = false, unlocked = false, rec = null;
+var chat = [], busy = false, rec = null;
 
 function add(text, me) {
   var p = document.createElement('p');
@@ -55,27 +55,45 @@ function setKey() {
   var k = prompt('Dán khóa Gemini API của bạn:');
   if (k) try { localStorage.setItem('gkey', k.trim()); add('Đã lưu khóa.'); } catch (e) { add('Không lưu được. Hãy tắt chế độ riêng tư.'); }
 }
+// Giọng đọc lấy từ Google để không phụ thuộc giọng cài trong máy
+var TTS = 'gemini-3.8-flash-lite-tts';
+var ctx = null, src = null, turn = 0;
 // iOS chỉ cho phát tiếng sau khi người dùng chạm vào màn hình
 function unlock() {
-  if (unlocked || !window.speechSynthesis) return;
-  unlocked = true;
-  speechSynthesis.speak(new SpeechSynthesisUtterance(' '));
+  var AC = window.AudioContext || window.webkitAudioContext;
+  if (!AC) return;
+  if (!ctx) ctx = new AC();
+  ctx.resume();
+  var s = ctx.createBufferSource();
+  s.buffer = ctx.createBuffer(1, 1, 22050);
+  s.connect(ctx.destination); s.start(0);
 }
+function hush() { turn++; if (src) { src.onended = null; src.stop(); src = null; } mood(); }
 
 function speak(answer) {
-  if (!window.speechSynthesis) { mood(); add('Ở đây máy không phát được tiếng. Hãy mở bằng Chrome.'); return; }
-  var lines = answer.split('\n').filter(function (l) { return l.trim(); });
-  lines.forEach(function (line, i) {
-    var en = /^\s*EN:/i.test(line);
-    var u = new SpeechSynthesisUtterance(line.replace(/^\s*EN:/i, ''));
-    u.lang = en ? 'en-US' : 'vi-VN';
-    u.rate = en ? 0.85 : 1;
-    var v = speechSynthesis.getVoices().filter(function (x) { return x.lang.replace('_', '-').indexOf(u.lang) === 0; })[0];
-    if (v) u.voice = v;
-    u.onstart = function () { mood('talk'); };
-    if (i === lines.length - 1) u.onend = function () { mood(); };
-    speechSynthesis.speak(u);
-  });
+  hush();
+  var mine = turn;
+  if (!ctx) { add('Máy này không phát được âm thanh.'); return; }
+  fetch('https://generativelanguage.googleapis.com/v1beta/models/' + TTS + ':generateContent', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'x-goog-api-key': getKey() },
+    body: JSON.stringify({
+      contents: [{ role: 'user', parts: [{ text: answer.replace(/EN:/g, '') }] }],
+      generationConfig: { responseModalities: ['AUDIO'], speechConfig: { voiceConfig: { voice: 'Kore' } } }
+    })
+  }).then(function (r) { return r.json(); }).then(function (d) {
+    if (d.error) throw new Error(d.error.message);
+    var bin = atob(d.candidates[0].content.parts[0].inlineData.data);
+    var bytes = new Uint8Array(bin.length);
+    for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    ctx.decodeAudioData(bytes.buffer, function (buf) {
+      if (mine !== turn) return;
+      src = ctx.createBufferSource();
+      src.buffer = buf; src.connect(ctx.destination);
+      src.onended = function () { src = null; mood(); };
+      mood('talk'); src.start(0);
+    }, function () { add('Không mở được file giọng nói.'); });
+  }).catch(function (e) { add('Lỗi giọng đọc: ' + e.message); });
 }
 
 function ask(q) {
@@ -99,14 +117,7 @@ function ask(q) {
 
 function listen(lang) {
   if (rec) { rec.stop(); return; }
-  // Lần bấm đầu chỉ mở tiếng, để không làm ngắt micrô
-  if (!unlocked && window.speechSynthesis) {
-    unlocked = true;
-    speak('Mình sẵn sàng rồi. Bấm nút nói thêm lần nữa nhé.');
-    add('Mình sẵn sàng rồi. Bấm nút nói thêm lần nữa nhé.');
-    return;
-  }
-  if (window.speechSynthesis) speechSynthesis.cancel();
+  unlock(); hush();
   var SR = window.SpeechRecognition || window.webkitSpeechRecognition;
   if (!SR) { add('Máy không nghe được ở chế độ này. Hãy mở bằng Safari, hoặc gõ chữ.'); return; }
   var r = rec = new SR();
