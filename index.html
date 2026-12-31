@@ -40,7 +40,7 @@ button{background:var(--face);color:#fff;margin-left:6px}
 var MODEL = 'gemini-3.5-flash-lite';
 var SYSTEM = 'Bạn là robot bạn đồng hành thân thiện, nói tiếng Việt, xưng "mình". Trả lời ngắn (tối đa 4 câu), không dùng markdown hay emoji. Khi dạy tiếng Anh: mỗi câu tiếng Anh nằm trên một dòng riêng bắt đầu bằng "EN:", giải thích bằng tiếng Việt, sửa lỗi nhẹ nhàng và hỏi lại một câu để luyện.';
 var $ = function (id) { return document.getElementById(id); };
-var chat = [], busy = false;
+var chat = [], busy = false, unlocked = false, rec = null;
 
 function add(text, me) {
   var p = document.createElement('p');
@@ -56,7 +56,11 @@ function setKey() {
   if (k) try { localStorage.setItem('gkey', k.trim()); add('Đã lưu khóa.'); } catch (e) { add('Không lưu được. Hãy tắt chế độ riêng tư.'); }
 }
 // iOS chỉ cho phát tiếng sau khi người dùng chạm vào màn hình
-function unlock() { if (!window.speechSynthesis) return; speechSynthesis.cancel(); speechSynthesis.speak(new SpeechSynthesisUtterance(' ')); }
+function unlock() {
+  if (unlocked || !window.speechSynthesis) return;
+  unlocked = true;
+  speechSynthesis.speak(new SpeechSynthesisUtterance(' '));
+}
 
 function speak(answer) {
   if (!window.speechSynthesis) { mood(); add('Ở đây máy không phát được tiếng. Hãy mở bằng Chrome.'); return; }
@@ -92,14 +96,22 @@ function ask(q) {
 }
 
 function listen(lang) {
-  unlock();
+  if (rec) { rec.stop(); return; }
+  // Lần bấm đầu chỉ mở tiếng, để không làm ngắt micrô
+  if (!unlocked && window.speechSynthesis) {
+    unlocked = true;
+    speak('Mình sẵn sàng rồi. Bấm nút nói thêm lần nữa nhé.');
+    add('Mình sẵn sàng rồi. Bấm nút nói thêm lần nữa nhé.');
+    return;
+  }
+  if (window.speechSynthesis) speechSynthesis.cancel();
   var SR = window.SpeechRecognition || window.webkitSpeechRecognition;
   if (!SR) { add('Máy không nghe được ở chế độ này. Hãy mở bằng Safari, hoặc gõ chữ.'); return; }
-  var r = new SR();
+  var r = rec = new SR();
   r.lang = lang;
   r.onresult = function (e) { ask(e.results[0][0].transcript); };
-  r.onerror = function (e) { add('Chưa nghe được (' + e.error + '). Bật Siri và cho phép micrô.'); };
-  r.onend = function () { if (!busy) mood(); };
+  r.onerror = function (e) { if (e.error !== 'aborted') add('Chưa nghe được (' + e.error + '). Bật Siri và cho phép micrô.'); };
+  r.onend = function () { rec = null; if (!busy) mood(); };
   mood('listen'); r.start();
 }
 
